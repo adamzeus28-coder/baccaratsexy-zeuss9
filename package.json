@@ -1,0 +1,15 @@
+{
+  "name": "baccarat-worker",
+  "version": "1.0.0",
+  "private": true,
+  "main": "worker.js",
+  "scripts": {
+    "start": "node worker.js --serve 8000 --tunnel --refresh 60",
+    "serve": "node worker.js --serve 8000 --refresh 60",
+    "once": "node worker.js",
+    "json": "node worker.js --json"
+  },
+  "dependencies": {
+    "playwright": "^1.62.1"
+  }
+}
