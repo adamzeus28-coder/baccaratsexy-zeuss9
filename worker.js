@@ -372,25 +372,57 @@ function makeServer(ttl) {
 }
 
 function startTunnel(port) {
-  const bin = fs.existsSync(path.join(DIR, 'cloudflared')) ? path.join(DIR, 'cloudflared') : 'cloudflared';
-  const child = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${port}`, '--no-autoupdate'], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let printed = false;
-  const onData = (buf) => {
-    const s = buf.toString();
-    const m = /(https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com)/i.exec(s);
-    if (m && !printed) {
-      printed = true;
-      console.log('TUNNEL_URL=' + m[1]);
-      console.log(`API: ${m[1]}/api/baccarat`);
-      console.log(`TEXT: ${m[1]}/api/baccarat/lich_su`);
-    }
+  const localBin = path.join(DIR, 'cloudflared');
+  const bin = fs.existsSync(localBin) ? localBin : 'cloudflared';
+  const protocol = process.env.TUNNEL_PROTOCOL || 'http2';
+  const edgeIp = process.env.TUNNEL_EDGE_IP || '';
+  const args = ['tunnel', '--url', `http://127.0.0.1:${port}`, '--no-autoupdate', '--protocol', protocol];
+  if (edgeIp) args.push('--edge-ip-version', '4');
+
+  let child;
+  let retries = 0;
+  let stopped = false;
+
+  const spawnOnce = () => {
+    if (stopped) return;
+    child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let printed = false;
+    let bufTail = '';
+
+    const onData = (buf) => {
+      const s = buf.toString();
+      bufTail = (bufTail + s).slice(-4096);
+      const m = /(https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com)/i.exec(bufTail);
+      if (m && !printed) {
+        printed = true;
+        retries = 0;
+        console.log('TUNNEL_URL=' + m[1]);
+        console.log(`API: ${m[1]}/api/baccarat`);
+        console.log(`TEXT: ${m[1]}/api/baccarat/lich_su`);
+      }
+    };
+
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.on('error', (err) => log('cloudflared spawn err', err.message));
+    child.on('exit', (c) => {
+      if (stopped) return;
+      retries += 1;
+      const delay = Math.min(30000, 1500 * Math.pow(2, Math.min(retries, 4)));
+      log(`cloudflared thoat (${c}), thu lai sau ${delay}ms`);
+      setTimeout(spawnOnce, delay);
+    });
   };
-  child.stdout.on('data', onData);
-  child.stderr.on('data', onData);
-  child.on('exit', (c) => log('cloudflared thoat', c));
-  return child;
+
+  spawnOnce();
+
+  const cleanup = () => {
+    stopped = true;
+    try { if (child && !child.killed) child.kill('SIGTERM'); } catch (e) {}
+  };
+  process.on('SIGINT', () => { cleanup(); process.exit(0); });
+  process.on('SIGTERM', () => { cleanup(); process.exit(0); });
+  return { kill: cleanup };
 }
 
 function arg(name, def) {
